@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Global AI Regulations Map</title>
+<style>
+  /* Reset for iframe compatibility */
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;            /* Prevent iframe scrollbars */
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    background: #f4f6f9;
+    color: #222;
+    box-sizing: border-box;
+  }
+  *, *::before, *::after { box-sizing: inherit; }
+
+  /* Flex layout fills iframe */
+  .app {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+  }
+
+  header {
+    flex: 0 0 auto;
+    background: #1a3d6e;
+    color: #fff;
+    text-align: center;
+    padding: 10px;
+  }
+  header h1 { margin: 0; font-size: clamp(16px, 2.2vw, 22px); }
+
+  .legend {
+    flex: 0 0 auto;
+    text-align: center;
+    margin: 6px 0;
+    font-size: 13px;
+  }
+  .legend span {
+    display: inline-block;
+    width: 12px; height: 12px;
+    margin: 0 6px 0 12px;
+    vertical-align: middle;
+    border-radius: 3px;
+  }
+
+  /* Map fills remaining space */
+  #map-container {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;               /* Critical for flex children to shrink */
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+  }
+  svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: #cfe5f5;
+  }
+
+  .country {
+    stroke: #fff;
+    stroke-width: 0.4px;
+    cursor: pointer;
+    transition: fill 0.2s;
+  }
+  .country:hover { fill: #ff9933 !important; }
+  .country.regulated { fill: #2a7fbf; }
+  .country.unregulated { fill: #b0bec5; }
+
+  /* Modal — absolutely positioned within iframe */
+  .modal-overlay {
+    display: none;
+    position: absolute;          /* Relative to iframe, not viewport */
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.55);
+    justify-content: center;
+    align-items: center;
+    z-index: 9999;
+    padding: 15px;
+  }
+  .modal-overlay.active { display: flex; }
+  .modal-box {
+    background: #fff;
+    width: 100%;
+    max-width: 520px;
+    max-height: 85%;
+    border-radius: 10px;
+    padding: 20px 25px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+    position: relative;
+    overflow-y: auto;            /* Scroll inside modal if content too tall */
+    animation: pop 0.2s ease;
+  }
+  @keyframes pop {
+    from { transform: scale(0.92); opacity: 0; }
+    to   { transform: scale(1); opacity: 1; }
+  }
+  .modal-box h2 {
+    margin-top: 0;
+    color: #1a3d6e;
+    font-size: 18px;
+    padding-right: 30px;
+  }
+  .modal-box p {
+    white-space: pre-line;
+    line-height: 1.5;
+    font-size: 14px;
+    margin: 10px 0 0;
+  }
+  .close-btn {
+    position: absolute;
+    top: 8px; right: 12px;
+    background: none; border: none;
+    font-size: 24px; cursor: pointer;
+    color: #555;
+    line-height: 1;
+  }
+  .close-btn:hover { color: #000; }
+
+  /* Loading message */
+  .loading {
+    color: #555;
+    font-size: 14px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <header>
+    <h1>🌐 Global AI Regulations Map</h1>
+  </header>
+
+  <div class="legend">
+    <span style="background:#2a7fbf"></span>Has AI Regulation Info
+    <span style="background:#b0bec5"></span>No Data Available
+  </div>
+
+  <div id="map-container">
+    <div class="loading" id="loading">Loading map…</div>
+    <svg id="map" style="display:none;"></svg>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal-overlay" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-box">
+      <button class="close-btn" id="closeBtn" aria-label="Close">&times;</button>
+      <h2 id="modal-title"></h2>
+      <p id="modal-text"></p>
+    </div>
+  </div>
+</div>
+
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://unpkg.com/topojson-client@3"></script>
+<script>
+(function() {
+  'use strict';
+
+  // === 1. AI Regulations Data ===
+  const aiRegulations = {
+    "Algeria": "African Union:\nA Continental Strategy. Draft strategy 2024. Africa-centric regulatory path. Focus on industry standards and national AI councils.",
+    "Australia": "Australia: AI Ethics Principles",
+    "Austria": "European Union: The EU AI Act (The Gold Standard)\nFirst comprehensive horizontal law, Risk-based classification (Unacceptable, High, Limited, Minimal), Strict transparency for high-risk.\n[Horizontal / Binding]",
+    "Belgium": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Brazil": "Brazil: Proposed AI Regulations\nRisk-Based Horizontal Bill - Bill 2338/2023. Inspired by EU AI Act. Focus on human rights. Fines up to BRL 50 million.\n[Horizontal / Pending]",
+    "Bulgaria": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Canada": "Canada: The Artificial Intelligence and Data Act (AIDA)\nPart of Bill C-27. Horizontal approach for safety & non-discrimination. $50M AI Safety mandate.\n[Horizontal / Pending]",
+    "China": "China: Top-Down Sectoral Regulation\nBinding rules targeting deepfakes (Deep Synthesis), recommendation algorithms, and generative AI services.\nInterim Measures for the Management of Generative Artificial Intelligence Services\n[Sectoral / Binding]",
+    "Croatia": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Cyprus": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Denmark": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Egypt": "African Union:\nA Continental Strategy. Draft strategy 2024. Africa-centric regulatory path.",
+    "Estonia": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Finland": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "France": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Germany": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Greece": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Hungary": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Ireland": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Italy": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Japan": "Japan: AI Guidelines for Business",
+    "Kenya": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "South Korea": "South Korea: The AI Basic Act\nEnforced Jan 2028. Horizontal law. \"Trust-based promotion.\" Labels for AI content. National AI Committee.\n[Horizontal / Binding]",
+    "Latvia": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Lithuania": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Luxembourg": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Malta": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Mauritius": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "Morocco": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "Netherlands": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Nigeria": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "Poland": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Portugal": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Romania": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Saudi Arabia": "Saudi Arabia: AI Ethics Principles",
+    "Senegal": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "Singapore": "Singapore: Voluntary Governance Frameworks\nNon-binding \"Model AI Governance Framework.\" Guidance for private sector. Relies on existing data laws for enforcement.",
+    "Slovakia": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Slovenia": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "South Africa": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "Spain": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Sweden": "European Union: The EU AI Act (The Gold Standard)\n[Horizontal / Binding]",
+    "Tunisia": "African Union:\nA Continental Strategy. Draft strategy 2024.",
+    "United Kingdom": "United Kingdom: Pro-Innovation and Sector-Specific\nUtilizes existing regulators (e.g., Ofcom). Diverging from EU to avoid stifling innovation.\n[Sectoral / Non-Binding]",
+    "United States of America": "United States: A Sectoral and Executive Approach\nEO 14110 & 14565. Agency-specific regulation (FTC, NIST). Focus on safety testing & federal purchasing.\nUS Blueprint for an AI Bill of Rights: Five core protections including algorithmic discrimination protection and data privacy.\n[Sectoral / Executive]"
+  };
+
+  const nameAliases = {
+    "United States": "United States of America",
+    "USA": "United States of America",
+    "Korea": "South Korea",
+    "Republic of Korea": "South Korea",
+    "Czech Republic": "Czechia"
+  };
+
+  // === 2. Map setup with responsive sizing ===
+  const container = document.getElementById('map-container');
+  const svg = d3.select("#map");
+  let projection, path, mapGroup;
+  let countriesData = null;
+
+  function getDimensions() {
+    const rect = container.getBoundingClientRect();
+    return {
+      width: Math.max(rect.width, 300),
+      height: Math.max(rect.height, 200)
+    };
+  }
+
+  function renderMap() {
+    if (!countriesData) return;
+    const { width, height } = getDimensions();
+
+    svg.attr("viewBox", `0 0 ${width} ${height}`)
+       .attr("preserveAspectRatio", "xMidYMid meet");
+
+    projection = d3.geoNaturalEarth1()
+      .fitSize([width, height], { type: "Sphere" });
+
+    path = d3.geoPath().projection(projection);
+
+    svg.selectAll("g").remove();
+    mapGroup = svg.append("g");
+
+    mapGroup.selectAll("path")
+      .data(countriesData)
+      .enter()
+      .append("path")
+      .attr("d", path)
+      .attr("class", d => {
+        const name = nameAliases[d.properties.name] || d.properties.name;
+        return "country " + (aiRegulations[name] ? "regulated" : "unregulated");
+      })
+      .on("click", function(event, d) {
+        event.stopPropagation();
+        const name = nameAliases[d.properties.name] || d.properties.name;
+        const text = aiRegulations[name];
+        showModal(name, text || "No AI regulation information available for this country.");
+      })
+      .append("title")
+      .text(d => d.properties.name);
+  }
+
+  // === 3. Load map data ===
+  d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json")
+    .then(world => {
+      countriesData = topojson.feature(world, world.objects.countries).features;
+      document.getElementById('loading').style.display = 'none';
+      svg.style('display', 'block');
+      renderMap();
+    })
+    .catch(err => {
+      document.getElementById('loading').textContent = 'Failed to load map. Check internet connection.';
+      console.error(err);
+    });
+
+  // === 4. Responsive resize (debounced) ===
+  let resizeTimer;
+  function handleResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(renderMap, 150);
+  }
+  window.addEventListener('resize', handleResize);
+
+  // ResizeObserver catches iframe size changes that window.resize misses
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(handleResize).observe(container);
+  }
+
+  // === 5. Modal handling ===
+  const modal = document.getElementById('modal');
+  function showModal(title, text) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-text').textContent = text;
+    modal.classList.add('active');
+  }
+  function hideModal() {
+    modal.classList.remove('active');
+  }
+
+  document.getElementById('closeBtn').addEventListener('click', hideModal);
+  modal.addEventListener('click', function(e) {
+    if (e.target === modal) hideModal();
+  });
+  // Escape key support
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && modal.classList.contains('active')) hideModal();
+  });
+})();
+</script>
+</body>
+</html>
